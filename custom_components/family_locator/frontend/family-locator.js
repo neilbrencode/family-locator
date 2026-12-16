@@ -2024,8 +2024,16 @@
     // given it a different entity id (for example _2 after a person was removed and added again).
     _flTrkOf(mid) {
       const st = (this._raw || this._hass).states;
-      for (const id of Object.keys(st)) if (id.startsWith('device_tracker.') && st[id].attributes.member_id === mid) return id;
-      return 'device_tracker.family_locator_' + mid;
+      if (this._trkMapFor !== st) {  // built once per state update (Home Assistant hands over a new states object)
+        const map = {};
+        for (const id of Object.keys(st)) {
+          const m = id.startsWith('device_tracker.') && st[id].attributes.member_id;
+          if (m && !(m in map)) map[m] = id;
+        }
+        this._trkMap = map;
+        this._trkMapFor = st;
+      }
+      return this._trkMap[mid] || 'device_tracker.family_locator_' + mid;
     }
 
     // Which Home Assistant person each Family Locator phone belongs to, so a person and their phone
@@ -2120,7 +2128,6 @@
     _ciGot(r) {
       const old = (this._ci && this._ci.last) || {};
       this._ci = { members: r.checkin_members || [], sub: r.checkin_sub || null, phones: r.checkin_phones || [], last: r.checkin_last || {} };
-      if (!this._ciPending) this._ciWant = null; // nothing being saved: follow the server (it may have changed elsewhere)
       for (const rec of Object.values(this._ciData || {})) {
         // Someone shown has a newer check-in: fetch again. Their history isn't allowed any more: drop it.
         if (rec.mids.some((m) => !(m in this._ci.last))) rec.items = rec.items.filter((c) => c.mid in this._ci.last);
@@ -2204,7 +2211,7 @@
     }
 
     _ciSig() {
-      return JSON.stringify(this._ci || null) + Object.entries(this._ciData || {}).map(([k, r]) => k + r.at + (r.loading ? 'l' : '') + r.items.length + (r.err || '')).join(',');
+      return JSON.stringify(this._ci || null) + JSON.stringify(this._ciSaving || null) + (this._ciMsg || '') + Object.entries(this._ciData || {}).map(([k, r]) => k + r.at + (r.loading ? 'l' : '') + r.items.length + (r.err || '')).join(',');
     }
 
     _ciRowHtml(c) {
@@ -2235,49 +2242,45 @@
     _ciSettingsHtml() {
       const ci = this._ci;
       if (!ci) return '';
-      const on = new Set(this._ciWant ? [...this._ciWant] : ci.sub ? ci.sub.phones : []);
+      const saving = this._ciSaving;  // the set being saved, while a save is on its way
+      const on = new Set(saving || (ci.sub ? ci.sub.phones : []));
       const owned = new Set(ci.phones.map((p) => p.svc));
+      const dis = saving ? 'disabled' : '';
       const phones = ci.phones.length
-        ? ci.phones.map((p) => `<div class="pref"><label>${esc(p.name)}</label><input type="checkbox" data-act="ci-phone" data-svc="${esc(p.svc)}" ${on.has(p.svc) ? 'checked' : ''}></div>`).join('')
+        ? ci.phones.map((p) => `<div class="pref"><label>${esc(p.name)}</label><input type="checkbox" data-act="ci-phone" data-svc="${esc(p.svc)}" ${on.has(p.svc) ? 'checked' : ''} ${dis}></div>`).join('')
         : `<div class="hint">${tr('This login has no Home Assistant app to send check-ins to.')}</div>`;
       const noPhone = ci.sub && !ci.sub.phones.some((s) => owned.has(s));
       return `<div class="sec" style="margin-top:14px">${tr('Get check-ins')}</div>
         <div class="hint">${tr('Get a notification on your phone when someone checks in.')}</div>
         ${noPhone ? `<div class="hint">${tr('On, but none of your phones can get them right now.')}</div>` : ''}${phones}
-        ${ci.sub ? `<div class="row"><button class="btn small ghost" data-act="ci-stop">${tr('Stop getting check-ins')}</button></div>` : ''}`;
+        ${ci.sub ? `<div class="row"><button class="btn small ghost" data-act="ci-stop" ${dis}>${tr('Stop getting check-ins')}</button></div>` : ''}
+        ${this._ciMsg ? `<div class="msg">${esc(this._ciMsg)}</div>` : ''}`;
     }
 
     async _ciAct(act, el) {
       if (act === 'ci-open') return this._openCheckin(el.dataset.mid || null);
       if (act !== 'ci-phone' && act !== 'ci-stop') return;
-      const ci = this._ci;
-      if (!ci) return;
-      // What the person wants, kept apart from what the server last said, so quick taps on two phones
-      // both count. Changes go one at a time, each with the whole wanted set.
-      const owned = new Set(ci.phones.map((p) => p.svc));
-      if (!this._ciWant) this._ciWant = new Set((ci.sub ? ci.sub.phones : []).filter((s) => owned.has(s)));
-      if (act === 'ci-stop') this._ciWant.clear();
-      else if (el.checked) this._ciWant.add(el.dataset.svc);
-      else this._ciWant.delete(el.dataset.svc);
-      this._ciPending = (this._ciPending || 0) + 1;
-      const run = async () => {
-        let failed = false;
-        try {
-          ci.sub = await this._hass.callWS({ type: 'family_locator/checkin_subs', phones: [...this._ciWant], page: (location.pathname || '/').split('?')[0] });
-          this._flash = ci.sub ? tr("You'll get check-ins on your phone.") : tr("You won't get check-ins any more.");
-        } catch (e) {
-          this._flash = tr("Couldn't change that: {err}", { err: (e && e.message) || e });
-          failed = true;
-        }
-        this._ciPending -= 1;
-        // After a failure, follow the server again, but only once nothing else is waiting to be saved:
-        // a queued change (like Stop) still goes with what the person last chose.
-        if (failed && !this._ciPending) this._ciWant = null;
-        this._sig = '';
-        this._update();
-      };
-      this._ciQueue = (this._ciQueue || Promise.resolve()).then(run);
-      return this._ciQueue;
+      // One save at a time: the switches are disabled until it's done, so taps can't race each other.
+      if (!this._ci || this._ciSaving) return;
+      const owned = new Set(this._ci.phones.map((p) => p.svc));
+      const want = new Set((this._ci.sub ? this._ci.sub.phones : []).filter((s) => owned.has(s)));
+      if (act === 'ci-stop') want.clear();
+      else if (el.checked) want.add(el.dataset.svc);
+      else want.delete(el.dataset.svc);
+      this._ciSaving = [...want];
+      this._ciMsg = '';
+      this._sig = '';
+      this._update();
+      try {
+        const sub = await this._hass.callWS({ type: 'family_locator/checkin_subs', phones: [...want], page: (location.pathname || '/').split('?')[0] });
+        if (this._ci) this._ci.sub = sub;  // the current state, even if a refresh replaced it meanwhile
+        this._ciMsg = sub ? tr("You'll get check-ins on your phone.") : tr("You won't get check-ins any more.");
+      } catch (e) {
+        this._ciMsg = tr("Couldn't change that: {err}", { err: (e && e.message) || e });
+      }
+      this._ciSaving = null;
+      this._sig = '';
+      this._update();
     }
 
     // The Check in box. A window of its own over the page, so a location update redrawing the card
@@ -2318,7 +2321,7 @@
       </form></div>`;
       const q = (s) => sr.querySelector(s);
       const input = q('[name=place]'), note = q('.note'), msg = q('.msg'), go = q('.go'), save = q('[name=save]');
-      let snap = null, auto = '', edited = false;
+      let snap = null, auto = '', edited = false, staleNow = false;
       const close = () => { host.remove(); if (this._ciHost === host) this._ciHost = null; };
       const suggest = () => {
         const last = memberOf(cur).last || null;
@@ -2330,6 +2333,7 @@
         auto = s.text;
         input.value = s.text;
         note.textContent = !snap ? tr("There's no location for you yet.") : s.stale ? tr('Your last location is from {ago}. Type where you are.', { ago: ago(snap.tst * 1000) }) : '';
+        staleNow = s.stale;
         if (save) { save.checked = false; save.disabled = s.stale; }
         if (!s.stale && !s.text && snap && geo === undefined) {
           const asked = snap;
@@ -2340,7 +2344,7 @@
           });
         }
       };
-      input.addEventListener('input', () => { edited = input.value !== auto; });
+      input.addEventListener('input', () => { edited = true; });  // anything typed counts as typed, even the same words
       const who = q('[name=who]');
       if (who) who.addEventListener('change', () => { cur = who.value; msg.textContent = ''; suggest(); });
       q('.cancel').addEventListener('click', close);
@@ -2349,7 +2353,9 @@
       q('form').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (go.disabled) return;
-        go.disabled = true;
+        const lock = (on) => { for (const c of [go, input, save, who]) if (c) c.disabled = on; };
+        const wantSave = !!(save && save.checked);  // as it was when Check in was tapped
+        lock(true);
         msg.textContent = tr('Checking in…');
         const text = input.value.trim();
         const req = { type: 'family_locator/checkin', member: cur, place: text || null, place_auto: !!text && !edited && text === auto };
@@ -2357,7 +2363,7 @@
         try {
           const r = await this._hass.callWS(req);
           let done = r.place ? tr('Checked in at {place}.', { place: r.place }) : tr('Checked in.');
-          if (save && save.checked && r.lat != null) {
+          if (wantSave && r.lat != null) {
             try {
               if (!r.place) throw new Error(tr('Type a name for the place.'));
               await this._hass.callWS({ type: 'zone/create', name: r.place, latitude: r.lat, longitude: r.lon, radius: 100, icon: 'mdi:map-marker', passive: false });
@@ -2374,7 +2380,8 @@
           this._update();
           setTimeout(close, 1800);
         } catch (err) {
-          go.disabled = false;
+          lock(false);
+          if (save) save.disabled = staleNow;  // still no saving a place from an old location
           msg.textContent = (err && err.message) || String(err);
           if (err && err.code === 'moved') {
             // Get the new location and suggest again; what they typed stays only if they typed it.
