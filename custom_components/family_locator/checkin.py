@@ -253,6 +253,14 @@ async def async_check_in(
     return out
 
 
+def display_name(fl: FamilyLocator, mid: str) -> str:
+    """The name a check-in is sent under: the linked Home Assistant person's name ("Jo"), else the
+    Family Locator member's name (which may be short, like "JC")."""
+    m = fl.members[mid]
+    st = fl.hass.states.get(m.get("person") or "")
+    return (st.attributes.get("friendly_name") if st else None) or m["name"]
+
+
 def message(name: str, place: str | None) -> str:
     who = name.split(" ")[0]
     return tr("{who} checked in at {place}", who=who, place=place) if place else tr("{who} checked in", who=who)
@@ -263,7 +271,7 @@ async def _async_deliver(fl: FamilyLocator, mid: str, row: dict[str, Any], sende
     m = fl.members.get(mid)
     if not m:
         return
-    text = message(m["name"], row.get("place"))
+    text = message(display_name(fl, mid), row.get("place"))
     by_hook = _phones_by_hook(fl)
     calls = []
     for uid, sub in list(fl.data.get("checkin_subs", {}).items()):

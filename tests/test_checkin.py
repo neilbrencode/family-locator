@@ -409,6 +409,20 @@ async def test_subscriber_gets_the_message_and_tapping_opens_the_person(hass, fa
     }
 
 
+async def test_message_uses_the_linked_persons_name(hass, family):
+    """A member called "JC" linked to Jo's person checks in as Jo."""
+    fl = family.fl
+    await fl.async_update_member("kid", name="JC")
+    hass.states.async_set("person.kid", "home", {"device_trackers": [TRK.format("kid")], "friendly_name": "Jo Carter",
+                                                 "user_id": family.kid.id})
+    svc, calls = _phone(hass, family.dad, "Pixel Dad")
+    await _subscribe(fl, family.dad, svc)
+    await checkin.async_check_in(fl, family.kid, place="Mom's")
+    await checkin.async_check_in(fl, family.tess, place="School")  # no linked person: the member's name
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [c.data["message"] for c in calls] == ["Jo checked in at Mom's", "Tess checked in at School"]
+
+
 async def test_sender_and_people_who_didnt_ask_get_nothing(hass, family):
     fl = family.fl
     kid_svc, kid_calls = _phone(hass, family.kid, "Pixel Kid")
