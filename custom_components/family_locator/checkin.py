@@ -100,8 +100,9 @@ def resolve_member(fl: FamilyLocator, user: User | None, member: str | None = No
     if not mine:
         raise Refused(
             "not_linked",
-            "This login isn't linked to anyone in Family Locator. "
-            "Ask an admin to link your login to your person under People.",
+            "This login isn't linked to anyone in Family Locator. Ask an admin to pick your Home Assistant "
+            "profile for your phone in Family Locator (Phones), and to check that the profile uses your login "
+            "(Home Assistant Settings → People).",
         )
     if len(mine) > 1:
         raise Refused("pick", "Pick who is checking in.")

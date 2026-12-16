@@ -134,7 +134,7 @@ async def test_member_without_a_linked_person_belongs_to_the_login_using_their_t
 
 async def test_login_linked_to_nobody_is_told_how_to_fix_it(hass, family):
     stranger = await hass.auth.async_create_user("Visitor", group_ids=["system-users"])
-    with pytest.raises(checkin.Refused, match="Ask an admin to link your login") as err:
+    with pytest.raises(checkin.Refused, match=r"pick your Home Assistant profile for your phone in Family Locator \(Phones\)") as err:
         await checkin.async_check_in(family.fl, stranger)
     assert err.value.code == "not_linked"
 
