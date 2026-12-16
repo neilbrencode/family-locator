@@ -550,6 +550,35 @@ async def test_subscription_that_couldnt_be_saved_is_undone(hass, family, monkey
     assert fl.data["checkin_subs"][family.dad.id] == {"phones": [svc], "page": "/family/map"}  # turning off failed: still on
 
 
+async def test_failed_save_doesnt_undo_a_newer_change(hass, family, monkeypatch):
+    """Phones changed in one browser while Stop was tapped in another: the failed save leaves Stop alone."""
+    fl = family.fl
+    svc, _ = _phone(hass, family.dad, "Pixel Dad")
+    fl.data["checkin_subs"][family.dad.id] = {"phones": [svc], "page": "/family/map"}
+
+    async def save_then_fail():
+        fl.data["checkin_subs"].pop(family.dad.id, None)  # the other browser's Stop, saved meanwhile
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fl, "async_save", save_then_fail)
+    with pytest.raises(OSError):
+        await checkin.async_set_subscription(fl, family.dad, [svc], "/elsewhere")
+    assert family.dad.id not in fl.data["checkin_subs"]
+
+
+async def test_history_pages_follow_on_without_losing_any(hass, hass_ws_client, family):
+    fl = family.fl
+    now = int(time.time())
+    for i in range(checkin.PAGE + 1):
+        await hass.async_add_executor_job(fl.db.add_checkin, "kid", {"tst": now - 1000 + i // 3, "place": str(i)})
+    ws = await _ws(hass, hass_ws_client, family.kid)
+    first = (await _call(ws, type="family_locator/checkins", member="kid", start=0))["result"]
+    assert len(first["items"]) == checkin.PAGE and first["next"] == [first["items"][-1]["tst"], first["items"][-1]["id"]]
+    rest = (await _call(ws, type="family_locator/checkins", member="kid", start=0, after=first["next"]))["result"]
+    assert rest["next"] is None
+    assert [c["place"] for c in first["items"] + rest["items"]] == [str(i) for i in range(checkin.PAGE + 1)]
+
+
 async def test_history_follows_trip_permission_and_hides_the_login(hass, hass_ws_client, family):
     fl = family.fl
     await checkin.async_check_in(fl, family.dad, place="Work")

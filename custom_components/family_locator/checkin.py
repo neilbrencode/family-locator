@@ -306,10 +306,12 @@ async def async_set_subscription(
         await fl.async_save()
     except Exception:
         # Not saved: put it back, so check-ins don't keep going to (or stop going to) this phone anyway.
-        if before is None:
-            subs.pop(user.id, None)
-        else:
-            subs[user.id] = before
+        # Only if it's still this change: another one (from another browser) may have been made meanwhile.
+        if subs.get(user.id) == new:
+            if before is None:
+                subs.pop(user.id, None)
+            else:
+                subs[user.id] = before
         raise
     return new
 

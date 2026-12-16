@@ -2025,7 +2025,7 @@
     _flTrkOf(mid) {
       const st = (this._raw || this._hass).states;
       if (this._trkMapFor !== st) {  // built once per state update (Home Assistant hands over a new states object)
-        const map = {};
+        const map = Object.create(null);  // member ids like 'constructor' are plain keys here
         for (const id of Object.keys(st)) {
           const m = id.startsWith('device_tracker.') && st[id].attributes.member_id;
           if (m && !(m in map)) map[m] = id;
@@ -2221,14 +2221,7 @@
 
     // Check-ins on their own, under a message about the trips (no phone, loading, couldn't load).
     _ciListHtml(cis) {
-      if (!cis.length) return '';
-      let html = '', day = '';
-      for (const item of mergeTimeline([], cis)) {
-        const dl = dayLabel(item.t);
-        if (dl !== day) { day = dl; html += `<div class="sec">${esc(dl)}</div>`; }
-        html += this._ciRowHtml(item.ci);
-      }
-      return html;
+      return this._timelineHtml(mergeTimeline([], cis), () => '');
     }
 
     // The Check in button: above the People list, or on your own trips page.
@@ -2363,7 +2356,8 @@
         try {
           const r = await this._hass.callWS(req);
           let done = r.place ? tr('Checked in at {place}.', { place: r.place }) : tr('Checked in.');
-          if (wantSave && r.lat != null) {
+          if (wantSave && r.lat == null) done = tr('Checked in. Your location was too old to save as a place.');
+          else if (wantSave) {
             try {
               if (!r.place) throw new Error(tr('Type a name for the place.'));
               await this._hass.callWS({ type: 'zone/create', name: r.place, latitude: r.lat, longitude: r.lon, radius: 100, icon: 'mdi:map-marker', passive: false });
@@ -2380,16 +2374,17 @@
           this._update();
           setTimeout(close, 1800);
         } catch (err) {
-          lock(false);
-          if (save) save.disabled = staleNow;  // still no saving a place from an old location
           msg.textContent = (err && err.message) || String(err);
           if (err && err.code === 'moved') {
-            // Get the new location and suggest again; what they typed stays only if they typed it.
+            // Get the new location and suggest again, still locked so nothing typed meanwhile is lost.
+            // What they typed before stays only if they typed it.
             const typed = edited ? input.value : null;
             try { const m = await this._hass.callWS({ type: 'family_locator/members' }); this._fl = m.members || this._fl; } catch (e2) { /* keep the old one */ }
             suggest();
             if (typed != null) { input.value = typed; edited = true; }
           }
+          lock(false);
+          if (save) save.disabled = staleNow;  // still no saving a place from an old location
         }
       });
       document.body.appendChild(host);
@@ -4002,19 +3997,24 @@
       if (!rec || (!rec.ok && !rec.err)) return html + `<div class="empty">${tr('Loading trips…')}</div>` + this._ciListHtml(cis);
       if (!rec.ok && rec.err) return html + `<div class="empty">${tr("Couldn't load the location history: {err}", { err: esc(rec.err) })}</div>` + this._ciListHtml(cis);
       if (!trips.length && !cis.length) return html + `<div class="empty">${tr('No trips in the {range}. Trips show up here once the phone has shared its location while driving or walking somewhere.', { range })}</div>`;
-      let day = '';
-      for (const item of mergeTimeline(trips, cis)) {
-        const dl = dayLabel(item.t);
-        if (dl !== day) { day = dl; html += `<div class="sec">${esc(dl)}</div>`; }
-        if (item.kind === 'checkin') { html += this._ciRowHtml(item.ci); continue; }
-        const t = item.trip;
+      return html + this._timelineHtml(mergeTimeline(trips, cis), (t) => {
         const from = t.partial ? tr('Earlier') : this._place(t.from, t.t0, rec.geo);
         const to = t.live ? this._moveLabel(pid, t) : this._place(t.to, t.t1, rec.geo);
-        html += `<button class="trip ${t.live ? 'live' : ''} ${this._trip === t.t0 || (this._followTrail && t.live) ? 'sel' : ''}" data-trip="${t.t0}">
+        return `<button class="trip ${t.live ? 'live' : ''} ${this._trip === t.t0 || (this._followTrail && t.live) ? 'sel' : ''}" data-trip="${t.t0}">
           <div class="tt"><span>${fmtTime(t.t0)} – ${t.live ? tr('now') : fmtTime(t.t1)}</span>${t.live ? `<span class="lv">● ${tr('Live')}</span>` : ''}</div>
           <div class="route"><span>${esc(from)}</span><ha-icon icon="mdi:arrow-right"></ha-icon><span>${esc(to)}</span></div>
           <div class="chips">${t.live ? `<span class="chip follow-go"><ha-icon icon="mdi:crosshairs-gps"></ha-icon>${tr('Tap to see the route so far')}</span>` : ''}<span class="chip"><ha-icon icon="mdi:map-marker-distance"></ha-icon>${dist(t.dist)}</span><span class="chip"><ha-icon icon="mdi:timer-outline"></ha-icon>${fmtDur(t.t1 - t.t0)}</span>${t.avgMph >= 2 ? `<span class="chip"><ha-icon icon="mdi:speedometer"></ha-icon>${tr('avg {speed}', { speed: spd(t.avgMph) + ' ' + spdU() })}</span>` : ''}${t.maxMph >= 5 && spd(t.maxMph) > spd(t.avgMph) ? `<span class="chip"><ha-icon icon="mdi:speedometer-medium"></ha-icon>${tr('top {unit}', { unit: spd(t.maxMph) + ' ' + spdU() })}</span>` : ''}${t.pts.some((p) => p.bf) ? `<span class="chip dim"><ha-icon icon="mdi:signal-off"></ha-icon>${tr('Filled in after no signal')}</span>` : ''}</div>
         </button>`;
+      });
+    }
+
+    // Trips and check-ins under day headings, newest first. tripRow draws one trip.
+    _timelineHtml(items, tripRow) {
+      let html = '', day = '';
+      for (const item of items) {
+        const dl = dayLabel(item.t);
+        if (dl !== day) { day = dl; html += `<div class="sec">${esc(dl)}</div>`; }
+        html += item.kind === 'checkin' ? this._ciRowHtml(item.ci) : tripRow(item.trip);
       }
       return html;
     }
