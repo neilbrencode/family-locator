@@ -44,6 +44,21 @@ class PointDB:
                     PRIMARY KEY (member, tst)
                 )"""
             )
+            # Check-ins: someone telling the family where they are. Coordinates are left out when the
+            # position was old, so old coordinates don't outlive their own point's retention.
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS checkins (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    member TEXT NOT NULL,
+                    tst INTEGER NOT NULL,
+                    lat REAL, lon REAL, acc REAL,
+                    pos_tst INTEGER,
+                    stale INTEGER NOT NULL DEFAULT 0,
+                    place TEXT,
+                    by_user TEXT
+                )"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS checkins_member_tst ON checkins(member, tst, id)")
             conn.commit()
             self._conn = conn
         return self._conn
@@ -96,20 +111,56 @@ class PointDB:
         return [dict(zip(FIELDS, r)) for r in rows]
 
     def member_ids(self) -> set[str]:
-        """Every member id that still has stored history."""
+        """Every member id that still has stored history (points or check-ins)."""
         with self._lock:
-            rows = self._db().execute("SELECT DISTINCT member FROM points").fetchall()
+            rows = self._db().execute(
+                "SELECT DISTINCT member FROM points UNION SELECT DISTINCT member FROM checkins"
+            ).fetchall()
         return {r[0] for r in rows}
+
+    # ---------- check-ins ----------
+    def add_checkin(self, member: str, row: dict[str, Any]) -> int:
+        with self._lock:
+            cur = self._db().execute(
+                "INSERT INTO checkins (member,tst,lat,lon,acc,pos_tst,stale,place,by_user) VALUES (?,?,?,?,?,?,?,?,?)",
+                (member, row["tst"], row.get("lat"), row.get("lon"), row.get("acc"), row.get("pos_tst"),
+                 1 if row.get("stale") else 0, row.get("place"), row.get("by_user")),
+            )
+            self._db().commit()
+            return int(cur.lastrowid)
+
+    def checkins_page(
+        self, member: str, start: int, end: int, after: tuple[int, int] | None = None, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Check-ins oldest first. `after` is the (tst, id) of the last row already read, for the next page."""
+        sql = "SELECT id,tst,place,stale FROM checkins WHERE member=? AND tst BETWEEN ? AND ?"
+        args: list[Any] = [member, start, end]
+        if after is not None:
+            sql += " AND (tst>? OR (tst=? AND id>?))"
+            args += [after[0], after[0], after[1]]
+        sql += " ORDER BY tst, id LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            rows = self._db().execute(sql, args).fetchall()
+        return [{"id": r[0], "tst": r[1], "place": r[2], "stale": bool(r[3])} for r in rows]
+
+    def latest_checkin_ids(self) -> dict[str, int]:
+        """The newest check-in id per member, so the card knows when to fetch them again."""
+        with self._lock:
+            rows = self._db().execute("SELECT member, MAX(id) FROM checkins GROUP BY member").fetchall()
+        return {r[0]: int(r[1]) for r in rows}
 
     def delete_member(self, member: str) -> None:
         with self._lock:
             self._db().execute("DELETE FROM points WHERE member=?", (member,))
+            self._db().execute("DELETE FROM checkins WHERE member=?", (member,))
             self._db().commit()
 
     def prune(self, days: int) -> int:
         cutoff = int(time.time()) - days * 86400
         with self._lock:
             cur = self._db().execute("DELETE FROM points WHERE tst<?", (cutoff,))
+            self._db().execute("DELETE FROM checkins WHERE tst<?", (cutoff,))
             self._db().commit()
             return cur.rowcount
 

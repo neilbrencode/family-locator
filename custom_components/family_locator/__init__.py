@@ -17,7 +17,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.service import async_register_admin_service
 
-from . import i18n
+from . import checkin, i18n
 from .const import DOMAIN, WATCH_DEFAULT_MINUTES
 from .hub import FamilyLocator
 from .websocket_api import async_register_websocket
@@ -72,6 +72,22 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise ServiceValidationError("The crash check isn't running.")
         fl.safety.test(mid)
 
+    async def _check_in(call: ServiceCall) -> None:
+        """Check in whoever pressed the button (their own login decides who that is)."""
+        fl: FamilyLocator | None = hass.data.get(DOMAIN)
+        if not fl:
+            raise ServiceValidationError("Family Locator isn't set up yet.")
+        user = await checkin.async_active_user(hass, call.context.user_id)
+        member = call.data.get("member")
+        if member:
+            member = str(member).strip().removeprefix(f"device_tracker.{DOMAIN}_")
+        await checkin.async_check_in(fl, user, member, call.data.get("place"))
+
+    # Anyone can call it, but only for themselves (see checkin.py).
+    hass.services.async_register(
+        DOMAIN, "check_in", _check_in,
+        schema=vol.Schema({vol.Optional("member"): cv.string, vol.Optional("place"): cv.string}),
+    )
     # Admin-only when a person calls them (automations and scripts still can).
     async_register_admin_service(
         hass, DOMAIN, "test_crash_alert", _test_crash, schema=vol.Schema({vol.Required("member"): cv.string})

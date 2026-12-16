@@ -23,3 +23,16 @@ test_crash_alert:
           filter:
             integration: family_locator
             domain: device_tracker
+check_in:
+  fields:
+    place:
+      example: Grandma's
+      selector:
+        text:
+    member:
+      example: device_tracker.family_locator_sam
+      selector:
+        entity:
+          filter:
+            integration: family_locator
+            domain: device_tracker

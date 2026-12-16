@@ -117,7 +117,8 @@ class FamilyLocator:
         self.entry = entry
         self.db = PointDB(hass.config.path(DB_DIR, DB_FILE))
         self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        self.data: dict[str, Any] = {"members": {}, "invites": {}, "access": {}, "hidden": []}
+        self.data: dict[str, Any] = {"members": {}, "invites": {}, "access": {}, "hidden": [], "checkin_subs": {}}
+        self.checkin_last: dict[str, int] = {}  # newest check-in id per member (see checkin.py)
         self.last: dict[str, dict[str, Any]] = {}
         self._recent: dict[str, deque] = {}
         self._pending: dict[str, list[dict[str, Any]]] = {}
@@ -174,6 +175,7 @@ class FamilyLocator:
                 "hidden": stored.get("hidden", []),  # people an admin hid from the map (e.g. an mqtt login)
                 "things": stored.get("things", []),  # tags and trackers shown on the map: Tile, AirTag, a car (#15, #25)
                 "card_page": stored.get("card_page"),  # the dashboard page the card is on, for notifications to open
+                "checkin_subs": stored.get("checkin_subs", {}),  # who gets check-ins, on which phones (checkin.py)
             }
             if "access" not in stored:
                 # Upgrading from a version without permissions: nobody loses anything they could do before.
@@ -185,6 +187,7 @@ class FamilyLocator:
                 self.last[mid] = latest
             pts = await self.hass.async_add_executor_job(self.db.recent, mid, 900)
             self._recent[mid] = deque(pts, maxlen=RECENT_MAX)
+        self.checkin_last = await self.hass.async_add_executor_job(self.db.latest_checkin_ids)
         now = time.time()
         self._stats_dirty = set(self.members)  # sensors get this week's totals on the first tick
         for token, inv in list(self.data["invites"].items()):
@@ -487,6 +490,7 @@ class FamilyLocator:
 
     async def async_prune(self) -> None:
         removed = await self.hass.async_add_executor_job(self.db.prune, self.retention_days)
+        self.checkin_last = await self.hass.async_add_executor_job(self.db.latest_checkin_ids)
         if removed:
             _LOGGER.debug("Pruned %s old points", removed)
 
@@ -691,6 +695,7 @@ class FamilyLocator:
                     await self._drop_invite(token)
             if delete_history:
                 await self.hass.async_add_executor_job(self.db.delete_member, mid)
+            self.checkin_last.pop(mid, None)
             self.last.pop(mid, None)
             await self._save()
             self._listen_sources()

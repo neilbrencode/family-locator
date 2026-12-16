@@ -62,6 +62,20 @@
           "description": "The person's Family Locator tracker (device_tracker.family_locator_…). Their member id on its own also works."
         }
       }
+    },
+    "check_in": {
+      "name": "Check in",
+      "description": "Tell the family where you are. Checks in whoever runs it, from their own login, and sends it to everyone who turned on Get check-ins.",
+      "fields": {
+        "place": {
+          "name": "Place",
+          "description": "Where you are, as it should be shown (like \"Grandma's\"). Leave empty to use the place you're at. Needed when your location is more than 15 minutes old."
+        },
+        "member": {
+          "name": "Member",
+          "description": "Only needed if your login is linked to more than one person in Family Locator."
+        }
+      }
     }
   }
 }
