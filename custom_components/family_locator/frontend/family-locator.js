@@ -1,4 +1,4 @@
-// Family Locator card v2.18.2-checkin.2  https://github.com/hurrell87/family-locator
+// Family Locator card v2.18.2-checkin.3  https://github.com/hurrell87/family-locator
 // custom:people-map-card -> live family map (Map / Satellite / 3D), trips, alerts, saved places, phones
 (() => {
   const ML_VER = '4.7.1';
