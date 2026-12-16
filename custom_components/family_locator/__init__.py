@@ -28,7 +28,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # The map card ships inside the integration and loads on every dashboard by itself:
 # no manual dashboard resource needed. Bump CARD_VERSION when the card changes so browsers reload it.
 CARD_URL = "/family_locator_static/family-locator.js"
-CARD_VERSION = "2.18.2"
+CARD_VERSION = "2.18.2-checkin.1"
 # The map library (MapLibre GL 4.7.1, BSD-3 licence) ships with the integration instead of coming from a CDN.
 # The card asks for it with its version in the URL, so browsers may cache these files for a long time.
 FRONTEND = Path(__file__).parent / "frontend"
