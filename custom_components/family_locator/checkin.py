@@ -22,6 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
 from . import access
+from .const import DOMAIN
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -85,6 +86,20 @@ def owned_members(fl: FamilyLocator, user: User | None) -> list[str]:
     if user is None:
         return []
     return [mid for mid in fl.members if owner_user_id(fl, mid) == user.id]
+
+
+def member_from_action(fl: FamilyLocator, value: str) -> str:
+    """The member id for what an action was given: their Family Locator tracker (as picked in the UI, even
+    after it was renamed) or the member id itself."""
+    value = str(value).strip()
+    if value.startswith("device_tracker."):
+        from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+
+        ent = er.async_get(fl.hass).async_get(value)
+        if ent and ent.platform == DOMAIN and ent.unique_id.startswith(f"{DOMAIN}_"):
+            return ent.unique_id.removeprefix(f"{DOMAIN}_")
+        return value.removeprefix(f"device_tracker.{DOMAIN}_")
+    return value
 
 
 def resolve_member(fl: FamilyLocator, user: User | None, member: str | None = None) -> str:
@@ -254,18 +269,29 @@ async def async_set_subscription(
     from .hub import valid_card_page  # noqa: PLC0415
 
     subs = fl.data.setdefault("checkin_subs", {})
-    if not phones:
+    new: dict[str, Any] | None = None
+    if phones:
+        mine = {p["svc"] for p in owned_phones(fl, user.id)}
+        if any(p not in mine for p in phones):
+            raise Refused("not_your_phone", "Pick one of your own phones.")
+        if not valid_card_page(page):
+            raise Refused("bad_page", "That isn't a dashboard on this Home Assistant.")
+        new = {"phones": sorted(set(phones)), "page": page}
+    before = subs.get(user.id)
+    if new is None:
         subs.pop(user.id, None)
+    else:
+        subs[user.id] = new
+    try:
         await fl.async_save()
-        return None
-    mine = {p["svc"] for p in owned_phones(fl, user.id)}
-    if any(p not in mine for p in phones):
-        raise Refused("not_your_phone", "Pick one of your own phones.")
-    if not valid_card_page(page):
-        raise Refused("bad_page", "That isn't a dashboard on this Home Assistant.")
-    subs[user.id] = {"phones": sorted(set(phones)), "page": page}
-    await fl.async_save()
-    return subs[user.id]
+    except Exception:
+        # Not saved: put it back, so check-ins don't keep going to (or stop going to) this phone anyway.
+        if before is None:
+            subs.pop(user.id, None)
+        else:
+            subs[user.id] = before
+        raise
+    return new
 
 
 def _meters(a: dict[str, Any], b: dict[str, Any]) -> float:

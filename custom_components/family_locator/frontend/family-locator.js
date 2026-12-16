@@ -640,12 +640,26 @@
   function mergeTimeline(trips, checkins) {
     const out = (trips || []).map((t) => ({ kind: 'trip', t: t.t0, trip: t }))
       .concat((checkins || []).map((c) => ({ kind: 'checkin', t: c.tst * 1000, ci: c })));
-    return out.sort((a, b) => b.t - a.t || (a.kind === b.kind ? 0 : a.kind === 'checkin' ? -1 : 1));
+    return out.sort((a, b) => b.t - a.t || (a.kind === b.kind ? (a.kind === 'checkin' ? b.ci.id - a.ci.id : 0) : a.kind === 'checkin' ? -1 : 1));
   }
   // A notification for a check-in opens the card with ?member=<Family Locator member id>.
   function urlMember(search) {
     const v = new URLSearchParams(search || '').get('member');
     return v && /^[a-z0-9_]{1,64}$/.test(v) ? v : null;
+  }
+  // Does this map entry (a person, or a tracker shown on its own) show this Family Locator member?
+  // m: the member from family_locator/members; trk: their tracker's entity id; states: Home Assistant states.
+  function memberMatches(m, trk, pid, states) {
+    if (!m) return false;
+    if (pid === trk || (m.person && m.person === pid)) return true;
+    const a = states[pid] && states[pid].attributes;
+    return !!(a && (a.device_trackers || []).includes(trk));
+  }
+  // The visible map entry for a member: their linked person, else the person using their tracker, else the tracker.
+  function pidForMember(m, trk, persons, states) {
+    if (!m) return null;
+    if (m.person && persons.includes(m.person)) return m.person;
+    return persons.find((p) => p !== trk && memberMatches(m, trk, p, states)) || (persons.includes(trk) ? trk : null);
   }
   /* ---------- end of check-in helpers ---------- */
 
@@ -1070,7 +1084,7 @@
     getCardSize() { return 10; }
     connectedCallback() {
       // A check-in notification tapped while the dashboard is already open changes the URL, not the card.
-      if (!this._onUrl) this._onUrl = () => { const mid = urlMember(location.search); if (mid) { this._memberWanted = mid; this._ciUrlOpen = true; this._sig = ''; this._update(); } };
+      if (!this._onUrl) this._onUrl = () => this._ciFromUrl();
       window.addEventListener('location-changed', this._onUrl);
       window.addEventListener('popstate', this._onUrl);
       clearInterval(this._tick);
@@ -2098,40 +2112,31 @@
     _ciGot(r) {
       const old = (this._ci && this._ci.last) || {};
       this._ci = { members: r.checkin_members || [], sub: r.checkin_sub || null, phones: r.checkin_phones || [], last: r.checkin_last || {} };
+      if (!this._ciPending) this._ciWant = null; // nothing being saved: follow the server (it may have changed elsewhere)
       for (const rec of Object.values(this._ciData || {})) {
         // Someone shown has a newer check-in: fetch again. Their history isn't allowed any more: drop it.
         if (rec.mids.some((m) => !(m in this._ci.last))) rec.items = rec.items.filter((c) => c.mid in this._ci.last);
         if (rec.mids.some((m) => this._ci.last[m] !== old[m])) rec.stale = true;
       }
-      if (!this._ciUrlChecked) {
-        this._ciUrlChecked = true;
-        const u = new URL(location.href);
-        if (u.searchParams.get('checkin') === '1') {
-          u.searchParams.delete('checkin');
-          history.replaceState(history.state, '', u.pathname + u.search + u.hash);
-          if (this._ci.members.length) setTimeout(() => this._openCheckin(null), 0);
-        }
+      if (!this._ciUrlChecked) { this._ciUrlChecked = true; this._ciFromUrl(); }
+    }
+
+    // ?member= (a tapped check-in) and ?checkin=1 (a dashboard button), on first load and on every later
+    // navigation while the card stays open. Each is used once, then taken out of the address.
+    _ciFromUrl() {
+      const mid = urlMember(location.search);
+      if (mid) { this._memberWanted = mid; this._sig = ''; this._update(); }
+      const u = new URL(location.href);
+      if (u.searchParams.get('checkin') === '1' && this._ci) {
+        u.searchParams.delete('checkin');
+        history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+        if (this._ci.members.length) setTimeout(() => this._openCheckin(null), 0);
       }
     }
 
-    // Does this map entry (a person, or a tracker shown on its own) show this Family Locator member?
-    _memberMatches(mid, pid) {
-      const m = (this._fl || []).find((x) => x.id === mid);
-      if (!m) return false;
-      const trk = this._flTrkOf(mid);
-      if (pid === trk || (m.person && m.person === pid)) return true;
-      const a = this._hass.states[pid] && this._hass.states[pid].attributes;
-      return !!(a && (a.device_trackers || []).includes(trk));
-    }
-
-    // The visible map entry for a member: their linked person, else the person using their tracker, else the tracker.
-    _pidForMember(mid, persons) {
-      const m = (this._fl || []).find((x) => x.id === mid);
-      if (!m) return null;
-      if (m.person && persons.includes(m.person)) return m.person;
-      const trk = this._flTrkOf(mid);
-      return persons.find((p) => p !== trk && this._memberMatches(mid, p)) || (persons.includes(trk) ? trk : null);
-    }
+    _flMember(mid) { return (this._fl || []).find((x) => x.id === mid); }
+    _memberMatches(mid, pid) { return memberMatches(this._flMember(mid), this._flTrkOf(mid), pid, this._hass.states); }
+    _pidForMember(mid, persons) { return pidForMember(this._flMember(mid), this._flTrkOf(mid), persons, this._hass.states); }
 
     _membersForPid(pid) { return (this._fl || []).filter((m) => this._memberMatches(m.id, pid)).map((m) => m.id); }
 
@@ -2203,10 +2208,10 @@
     _ciListHtml(cis) {
       if (!cis.length) return '';
       let html = '', day = '';
-      for (const c of [...cis].sort((a, b) => b.tst - a.tst || b.id - a.id)) {
-        const dl = dayLabel(c.tst * 1000);
+      for (const item of mergeTimeline([], cis)) {
+        const dl = dayLabel(item.t);
         if (dl !== day) { day = dl; html += `<div class="sec">${esc(dl)}</div>`; }
-        html += this._ciRowHtml(c);
+        html += this._ciRowHtml(item.ci);
       }
       return html;
     }
@@ -2222,7 +2227,7 @@
     _ciSettingsHtml() {
       const ci = this._ci;
       if (!ci) return '';
-      const on = new Set(ci.sub ? ci.sub.phones : []);
+      const on = new Set(this._ciWant ? [...this._ciWant] : ci.sub ? ci.sub.phones : []);
       const owned = new Set(ci.phones.map((p) => p.svc));
       const phones = ci.phones.length
         ? ci.phones.map((p) => `<div class="pref"><label>${esc(p.name)}</label><input type="checkbox" data-act="ci-phone" data-svc="${esc(p.svc)}" ${on.has(p.svc) ? 'checked' : ''}></div>`).join('')
@@ -2239,19 +2244,28 @@
       if (act !== 'ci-phone' && act !== 'ci-stop') return;
       const ci = this._ci;
       if (!ci) return;
+      // What the person wants, kept apart from what the server last said, so quick taps on two phones
+      // both count. Changes go one at a time, each with the whole wanted set.
       const owned = new Set(ci.phones.map((p) => p.svc));
-      const want = new Set((ci.sub ? ci.sub.phones : []).filter((s) => owned.has(s)));
-      if (act === 'ci-stop') want.clear();
-      else if (el.checked) want.add(el.dataset.svc);
-      else want.delete(el.dataset.svc);
-      try {
-        ci.sub = await this._hass.callWS({ type: 'family_locator/checkin_subs', phones: [...want], page: (location.pathname || '/').split('?')[0] });
-        this._flash = ci.sub ? tr("You'll get check-ins on your phone.") : tr("You won't get check-ins any more.");
-      } catch (e) {
-        this._flash = tr("Couldn't change that: {err}", { err: (e && e.message) || e });
-      }
-      this._sig = '';
-      this._update();
+      if (!this._ciWant) this._ciWant = new Set((ci.sub ? ci.sub.phones : []).filter((s) => owned.has(s)));
+      if (act === 'ci-stop') this._ciWant.clear();
+      else if (el.checked) this._ciWant.add(el.dataset.svc);
+      else this._ciWant.delete(el.dataset.svc);
+      this._ciPending = (this._ciPending || 0) + 1;
+      const run = async () => {
+        try {
+          ci.sub = await this._hass.callWS({ type: 'family_locator/checkin_subs', phones: [...(this._ciWant || (ci.sub ? ci.sub.phones : []))], page: (location.pathname || '/').split('?')[0] });
+          this._flash = ci.sub ? tr("You'll get check-ins on your phone.") : tr("You won't get check-ins any more.");
+        } catch (e) {
+          this._flash = tr("Couldn't change that: {err}", { err: (e && e.message) || e });
+          this._ciWant = null; // start again from what the server has
+        }
+        this._ciPending -= 1;
+        this._sig = '';
+        this._update();
+      };
+      this._ciQueue = (this._ciQueue || Promise.resolve()).then(run);
+      return this._ciQueue;
     }
 
     // The Check in box. A window of its own over the page, so a location update redrawing the card

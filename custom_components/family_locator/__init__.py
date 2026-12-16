@@ -79,9 +79,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise ServiceValidationError("Family Locator isn't set up yet.")
         user = await checkin.async_active_user(hass, call.context.user_id)
         member = call.data.get("member")
-        if member:
-            member = str(member).strip().removeprefix(f"device_tracker.{DOMAIN}_")
-        await checkin.async_check_in(fl, user, member, call.data.get("place"))
+        await checkin.async_check_in(fl, user, checkin.member_from_action(fl, member) if member else None, call.data.get("place"))
 
     # Anyone can call it, but only for themselves (see checkin.py).
     hass.services.async_register(

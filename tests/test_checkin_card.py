@@ -78,6 +78,31 @@ def test_timeline_puts_check_ins_between_trips_newest_first():
     assert r == ["checkin:6000000", "trip:5000000", "checkin:3000000", "trip:1000000"]
 
 
+def test_check_ins_in_the_same_second_newest_first():
+    assert _run("return mergeTimeline([], [{ tst: 10, id: 1 }, { tst: 10, id: 2 }]).map((x) => x.ci.id);") == [2, 1]
+
+
+def test_member_finds_its_map_entry():
+    r = _run("""
+      const states = {
+        'person.ann': { attributes: { device_trackers: ['device_tracker.family_locator_ann'] } },
+        'person.bob': { attributes: { device_trackers: ['device_tracker.bob_phone', 'device_tracker.family_locator_bob_2'] } },
+        'device_tracker.family_locator_sam_2': { attributes: {} },
+      };
+      const persons = ['person.ann', 'person.bob', 'device_tracker.family_locator_sam_2'];
+      return [
+        pidForMember({ id: 'ann', person: 'person.ann' }, 'device_tracker.family_locator_ann', persons, states),
+        pidForMember({ id: 'bob', person: null }, 'device_tracker.family_locator_bob_2', persons, states),   // person uses the _2 tracker
+        pidForMember({ id: 'sam', person: null }, 'device_tracker.family_locator_sam_2', persons, states),   // tracker shown on its own
+        pidForMember({ id: 'ann', person: 'person.ann' }, 'device_tracker.family_locator_ann', ['person.bob'], states),  // hidden from this login
+        pidForMember(undefined, 'x', persons, states),
+        memberMatches({ id: 'bob', person: null }, 'device_tracker.family_locator_bob_2', 'person.bob', states),
+        memberMatches({ id: 'bob', person: null }, 'device_tracker.family_locator_bob_2', 'person.ann', states),
+      ];
+    """)
+    assert r == ["person.ann", "person.bob", "device_tracker.family_locator_sam_2", None, None, True, False]
+
+
 def test_timeline_with_only_check_ins():
     assert _run("return mergeTimeline([], [{ tst: 10, id: 1 }]).map((x) => x.kind);") == ["checkin"]
 

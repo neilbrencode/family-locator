@@ -200,6 +200,17 @@ async def test_action_accepts_the_tracker_picked_in_the_ui(hass, family):
     assert _rows(family.fl)[-1]["member"] == "kid"
 
 
+async def test_action_accepts_a_renamed_tracker(hass, family):
+    from homeassistant.helpers import entity_registry as er
+
+    reg = er.async_get(hass)
+    reg.async_update_entity(reg.async_get_entity_id("device_tracker", DOMAIN, f"{DOMAIN}_kid"), new_entity_id="device_tracker.kids_phone")
+    await hass.async_block_till_done()
+    await hass.services.async_call(DOMAIN, "check_in", {"member": "device_tracker.kids_phone"}, blocking=True,
+                                   context=Context(user_id=family.kid.id))
+    assert _rows(family.fl)[-1]["member"] == "kid"
+
+
 async def test_script_run_by_a_person_checks_in_that_person(hass, family):
     """A dashboard button that runs a script: the script carries the login of whoever pressed it."""
     assert await async_setup_component(hass, "script", {"script": {
@@ -228,6 +239,14 @@ async def test_action_works_after_reload(hass, family):
 
 
 # ---------- which place ----------
+async def test_no_location_yet(hass, family):
+    family.fl.last.pop("kid")
+    with pytest.raises(checkin.Refused, match="no location for Kid yet") as err:
+        await checkin.async_check_in(family.fl, family.kid)
+    assert err.value.code == "no_location"
+
+
+
 async def test_old_location_needs_a_typed_place(hass, family):
     fl = family.fl
     _at(fl, "kid", age=2 * 3600)
@@ -491,6 +510,32 @@ async def test_card_learns_who_it_can_check_in_and_its_phones(hass, hass_ws_clie
     assert r["result"] == {"phones": [svc], "page": "/family/map"}
     r = await _call(ws, type="family_locator/checkin_subs", phones=[])
     assert r["success"] and family.kid.id not in family.fl.data["checkin_subs"]
+
+
+async def test_subscription_needs_a_dashboard_on_this_home_assistant(hass, family):
+    svc, _ = _phone(hass, family.dad, "Pixel Dad")
+    for page in ("https://example.com/x", "//example.com", "/api/states", ""):
+        with pytest.raises(checkin.Refused) as err:
+            await checkin.async_set_subscription(family.fl, family.dad, [svc], page)
+        assert err.value.code == "bad_page"
+    assert family.dad.id not in family.fl.data["checkin_subs"]
+
+
+async def test_subscription_that_couldnt_be_saved_is_undone(hass, family, monkeypatch):
+    fl = family.fl
+    svc, _ = _phone(hass, family.dad, "Pixel Dad")
+
+    async def broken_save():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fl, "async_save", broken_save)
+    with pytest.raises(OSError):
+        await checkin.async_set_subscription(fl, family.dad, [svc], "/family/map")
+    assert family.dad.id not in fl.data["checkin_subs"]  # turning on failed: still off
+    fl.data["checkin_subs"][family.dad.id] = {"phones": [svc], "page": "/family/map"}
+    with pytest.raises(OSError):
+        await checkin.async_set_subscription(fl, family.dad, [], "")
+    assert fl.data["checkin_subs"][family.dad.id] == {"phones": [svc], "page": "/family/map"}  # turning off failed: still on
 
 
 async def test_history_follows_trip_permission_and_hides_the_login(hass, hass_ws_client, family):

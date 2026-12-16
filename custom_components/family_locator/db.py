@@ -114,7 +114,7 @@ class PointDB:
         """Every member id that still has stored history (points or check-ins)."""
         with self._lock:
             rows = self._db().execute(
-                "SELECT DISTINCT member FROM points UNION SELECT DISTINCT member FROM checkins"
+                "SELECT member FROM points UNION SELECT member FROM checkins"
             ).fetchall()
         return {r[0] for r in rows}
 
