@@ -21,7 +21,7 @@ Check-ins only go to people who ask for them:
 1. Tap **⋮ → Settings**.
 2. Under **Get check-ins**, turn on the phones you want them on.
 
-Tapping the notification opens the map on the person who checked in. It opens on the dashboard where you turned on **Get check-ins**. You only get check-ins from people your login is allowed to see. To stop, tap **Stop getting check-ins**.
+Tapping the notification opens the map on the person who checked in. It opens on the dashboard where you turned on **Get check-ins**. You only get check-ins from people your login is allowed to see. To stop, switch your phones off again. If a phone you'd switched on isn't listed any more (you removed the Home Assistant app or renamed the phone), tap **Stop getting check-ins**.
 
 ## A Check in button on your dashboard
 

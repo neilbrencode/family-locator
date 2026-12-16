@@ -2247,11 +2247,13 @@
       const phones = ci.phones.length
         ? ci.phones.map((p) => `<div class="pref"><label>${esc(p.name)}</label><input type="checkbox" data-act="ci-phone" data-svc="${esc(p.svc)}" ${on.has(p.svc) ? 'checked' : ''} ${dis}></div>`).join('')
         : `<div class="hint">${tr('This login has no Home Assistant app to send check-ins to.')}</div>`;
+      // On, but none of the phones it goes to are listed (the app was removed or renamed): nothing to
+      // switch off, so Stop is the way out. Otherwise switching your phones off is how you stop.
       const noPhone = ci.sub && !ci.sub.phones.some((s) => owned.has(s));
       return `<div class="sec" style="margin-top:14px">${tr('Get check-ins')}</div>
         <div class="hint">${tr('Get a notification on your phone when someone checks in.')}</div>
         ${noPhone ? `<div class="hint">${tr('On, but none of your phones can get them right now.')}</div>` : ''}${phones}
-        ${ci.sub ? `<div class="row"><button class="btn small ghost" data-act="ci-stop" ${dis}>${tr('Stop getting check-ins')}</button></div>` : ''}
+        ${noPhone ? `<div class="row"><button class="btn small ghost" data-act="ci-stop" ${dis}>${tr('Stop getting check-ins')}</button></div>` : ''}
         ${this._ciMsg ? `<div class="msg">${esc(this._ciMsg)}</div>` : ''}`;
     }
 
