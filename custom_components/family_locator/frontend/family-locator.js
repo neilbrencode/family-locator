@@ -642,6 +642,14 @@
       .concat((checkins || []).map((c) => ({ kind: 'checkin', t: c.tst * 1000, ci: c })));
     return out.sort((a, b) => b.t - a.t || (a.kind === b.kind ? (a.kind === 'checkin' ? b.ci.id - a.ci.id : 0) : a.kind === 'checkin' ? -1 : 1));
   }
+  // Who the card opens on: a tapped check-in (?member=) wins over the card's focus option, then ?person=,
+  // then the person picked under Settings -> Open on.
+  function openWanted(focus, search, prefOpen) {
+    const member = urlMember(search);
+    if (member) return { member, person: null };
+    const want = focus || new URLSearchParams(search || '').get('person') || (prefOpen && prefOpen !== 'everyone' ? prefOpen : null);
+    return { member: null, person: want ? (want.startsWith('person.') ? want : 'person.' + want) : null };
+  }
   // A notification for a check-in opens the card with ?member=<Family Locator member id>.
   function urlMember(search) {
     const v = new URLSearchParams(search || '').get('member');
@@ -1093,6 +1101,7 @@
     }
     disconnectedCallback() {
       if (this._onUrl) { window.removeEventListener('location-changed', this._onUrl); window.removeEventListener('popstate', this._onUrl); }
+      if (this._ciHost) { this._ciHost.remove(); this._ciHost = null; }
       this._playStop(true);
       clearTimeout(this._frameTimer);
       this._frameTimer = null; clearInterval(this._tick); }
@@ -1455,10 +1464,9 @@
       this._prefsDone = true;
       this._holidayIntro();
       if (PREF.map !== 'auto' && ['map', 'sat', '3d'].includes(PREF.map) && PREF.map !== this._mode) this._setMode(PREF.map);
-      // A tapped check-in (?member=) wins over the card's focus option and ?person=: it names exactly who to show.
-      this._memberWanted = urlMember(location.search);
-      const want = this._memberWanted ? null : this._config.focus || new URLSearchParams(location.search).get('person') || (PREF.open !== 'everyone' ? PREF.open : null);
-      if (want) this._focusWanted = want.startsWith('person.') ? want : 'person.' + want;
+      const w = openWanted(this._config.focus, location.search, PREF.open);
+      this._memberWanted = w.member;
+      if (w.person) this._focusWanted = w.person;
       if (this._raw) this.hass = this._raw;
       this._sig = '';
       this._update();
@@ -2164,7 +2172,7 @@
       const cur = this._ciData[pid];
       if (!mids.length) { if (!cur || cur.key !== key) this._ciData[pid] = { key, mids, items: [], at: Date.now() }; return; }
       // Fetched again when the time range changes, someone has a newer check-in, and every 5 minutes (old ones are pruned).
-      if (!force && cur && cur.key === key && !cur.stale && (cur.loading || Date.now() - cur.at < 300000)) return;
+      if (!force && cur && cur.key === key && !cur.stale && (cur.loading || Date.now() - cur.at < (cur.err ? 60000 : 300000))) return;
       const rec = { key, mids, items: cur && cur.key === key ? cur.items : [], loading: true, at: Date.now() };
       this._ciData[pid] = rec;
       const now = Date.now(), from = rg ? rg.from : now - this._hours * 3600e3, to = rg ? rg.to : now + 60e3;
@@ -2253,14 +2261,18 @@
       else this._ciWant.delete(el.dataset.svc);
       this._ciPending = (this._ciPending || 0) + 1;
       const run = async () => {
+        let failed = false;
         try {
-          ci.sub = await this._hass.callWS({ type: 'family_locator/checkin_subs', phones: [...(this._ciWant || (ci.sub ? ci.sub.phones : []))], page: (location.pathname || '/').split('?')[0] });
+          ci.sub = await this._hass.callWS({ type: 'family_locator/checkin_subs', phones: [...this._ciWant], page: (location.pathname || '/').split('?')[0] });
           this._flash = ci.sub ? tr("You'll get check-ins on your phone.") : tr("You won't get check-ins any more.");
         } catch (e) {
           this._flash = tr("Couldn't change that: {err}", { err: (e && e.message) || e });
-          this._ciWant = null; // start again from what the server has
+          failed = true;
         }
         this._ciPending -= 1;
+        // After a failure, follow the server again, but only once nothing else is waiting to be saved:
+        // a queued change (like Stop) still goes with what the person last chose.
+        if (failed && !this._ciPending) this._ciWant = null;
         this._sig = '';
         this._update();
       };
@@ -2279,7 +2291,7 @@
       const host = this._ciHost = document.createElement('div');
       host.className = 'fl-checkin';
       const sr = host.attachShadow({ mode: 'open' });
-      const admin = this._realAdmin();
+      const admin = this._isAdmin(); // not for an admin login marked as a kid, like the rest of the card
       sr.innerHTML = `<style>
         .bg{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
         .box{max-width:420px;width:100%;box-sizing:border-box;padding:20px;border-radius:18px;background:#0f1b2b;border:1px solid rgba(79,209,255,.35);box-shadow:0 10px 40px rgba(0,0,0,.6);color:#e8f4ff;font-size:15px;line-height:1.5}
@@ -3977,6 +3989,8 @@
       }
       // Check-ins have their own loading, so they show even when the trips can't (no phone, still loading, failed).
       const cis = this._ciFor(pid);
+      const ciRec = this._ciData && this._ciData[pid];
+      if (ciRec && ciRec.err) html += `<div class="hint">${tr("Couldn't load check-ins: {err}", { err: esc(ciRec.err) })}</div>`;
       if (!this._trk(pid)) return html + `<div class="empty">${tr("No phone is sharing {name}'s location, so there are no trips yet.", { name: esc(first) })}${this._isAdmin() ? ' ' + tr("Send them a setup link from the Phones section, or if this isn't someone you track, tap Hide from map.") : ''}</div>` + this._ciListHtml(cis);
       if (!rec || (!rec.ok && !rec.err)) return html + `<div class="empty">${tr('Loading trips…')}</div>` + this._ciListHtml(cis);
       if (!rec.ok && rec.err) return html + `<div class="empty">${tr("Couldn't load the location history: {err}", { err: esc(rec.err) })}</div>` + this._ciListHtml(cis);

@@ -110,11 +110,16 @@ class PointDB:
             ).fetchall()
         return [dict(zip(FIELDS, r)) for r in rows]
 
-    def member_ids(self) -> set[str]:
-        """Every member id that still has stored history (points or check-ins)."""
+    def member_ids(self, base: str) -> set[str]:
+        """Member ids that still have stored history (points or check-ins) and are `base` or start with
+        `base_`: the only ids a new member called that could be given. Uses the indexes, so it stays quick
+        however much history there is."""
+        lo, hi = base + "_", base + "_￿"
         with self._lock:
             rows = self._db().execute(
-                "SELECT member FROM points UNION SELECT member FROM checkins"
+                "SELECT DISTINCT member FROM points WHERE member=? OR (member>? AND member<?)"
+                " UNION SELECT DISTINCT member FROM checkins WHERE member=? OR (member>? AND member<?)",
+                (base, lo, hi, base, lo, hi),
             ).fetchall()
         return {r[0] for r in rows}
 

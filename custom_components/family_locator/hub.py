@@ -646,8 +646,8 @@ class FamilyLocator:
     async def async_add_member(self, name: str, kid: bool = False, person: str | None = None) -> dict[str, Any]:
         # An id that still has history (someone removed with "keep history") or is still being removed
         # isn't free: a new person with the same name would otherwise inherit that history.
-        stored = await self.hass.async_add_executor_job(self.db.member_ids)
         base = slugify(name) or "member"
+        stored = await self.hass.async_add_executor_job(self.db.member_ids, base)
         mid, n = base, 2
         while mid in self.members or mid in stored or mid in self._removing:
             mid, n = f"{base}_{n}", n + 1

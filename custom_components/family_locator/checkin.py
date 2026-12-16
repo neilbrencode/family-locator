@@ -135,6 +135,24 @@ def clean_place(text: Any) -> str | None:
     return out or None
 
 
+def zone_name_at(fl: FamilyLocator, pos: dict[str, Any]) -> str | None:
+    """The saved place a position is in, picked as the card picks it (_zoneIdAt in family-locator.js):
+    passive zones don't count, and the smallest place that contains the position wins."""
+    from .hub import _meters  # noqa: PLC0415
+
+    best, best_r = None, float("inf")
+    for st in fl.hass.states.async_all("zone"):
+        a = st.attributes
+        if a.get("latitude") is None or a.get("longitude") is None or a.get("passive"):
+            continue
+        r = float(a.get("radius") or 100)
+        if _meters(pos, {"lat": a["latitude"], "lon": a["longitude"]}) <= r and r < best_r:
+            best, best_r = st, r
+    if best is None:
+        return None
+    return tr("Home") if best.entity_id == "zone.home" else best.attributes.get("friendly_name") or best.entity_id
+
+
 def is_fresh(tst: float | None, now: float) -> bool:
     return tst is not None and now - FRESH_S <= tst <= now + FUTURE_SLACK_S
 
@@ -191,6 +209,8 @@ async def async_check_in(
         raise Refused("no_location", f"There's no location for {m['name']} yet.")
     now = time.time()
     if shown and shown.get("tst") is not None and shown.get("tst") != pos.get("tst"):
+        from .hub import _meters  # noqa: PLC0415
+
         try:
             moved = _meters(pos, {"lat": float(shown["lat"]), "lon": float(shown["lon"])})
         except (KeyError, TypeError, ValueError):
@@ -205,7 +225,7 @@ async def async_check_in(
             "Open Check in and type where you are.",
         )
     if text is None:
-        text = fl._place(pos)
+        text = zone_name_at(fl, pos)
     row = {
         "tst": int(now),
         "pos_tst": pos.get("tst"),
@@ -293,8 +313,3 @@ async def async_set_subscription(
         raise
     return new
 
-
-def _meters(a: dict[str, Any], b: dict[str, Any]) -> float:
-    from .hub import _meters as meters  # noqa: PLC0415
-
-    return meters(a, b)

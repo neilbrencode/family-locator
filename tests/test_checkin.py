@@ -277,6 +277,18 @@ async def test_location_from_the_future_is_not_trusted(hass, family):
     assert err.value.code == "stale"
 
 
+async def test_zone_is_picked_as_the_card_picks_it(hass, family):
+    """Passive zones don't count, and the smallest place you're in wins (family-locator.js _zoneIdAt)."""
+    hass.states.async_set("zone.town", "0", {"latitude": GRANDMA[0], "longitude": GRANDMA[1], "radius": 5000, "friendly_name": "Town"})
+    hass.states.async_set("zone.secret", "0", {"latitude": GRANDMA[0], "longitude": GRANDMA[1], "radius": 50,
+                                               "friendly_name": "Hidden spot", "passive": True})
+    assert (await checkin.async_check_in(family.fl, family.kid))["place"] == "Grandma's"
+    hass.states.async_remove("zone.grandma")
+    assert (await checkin.async_check_in(family.fl, family.kid))["place"] == "Town"
+    hass.states.async_set("zone.home", "0", {"latitude": GRANDMA[0], "longitude": GRANDMA[1], "radius": 100, "friendly_name": "zone.home"})
+    assert (await checkin.async_check_in(family.fl, family.kid))["place"] == "Home"
+
+
 async def test_not_at_a_place_and_nothing_typed_says_just_checked_in(hass, family):
     _at(family.fl, "kid", where=ELSEWHERE)
     assert (await checkin.async_check_in(family.fl, family.kid))["place"] is None
@@ -368,7 +380,7 @@ async def test_prune_and_delete_cover_check_ins(tmp_path):
     assert [r["place"] for r in db.checkins_page("sam", 0, now + 1)] == ["new"]
     db.delete_member("sam")
     assert db.checkins_page("sam", 0, now + 1) == []
-    assert db.member_ids() == {"ali"}
+    assert db.member_ids("ali") == {"ali"} and db.member_ids("sam") == set()
     db.close()
 
 

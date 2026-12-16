@@ -116,7 +116,22 @@ def test_member_link_is_read_and_checked():
 
 
 def test_member_link_beats_focus_and_person():
-    """The card's own focus option and ?person= are only used when there's no ?member=."""
-    src = CARD.read_text(encoding="utf-8")
-    assert "this._memberWanted = urlMember(location.search);" in src
-    assert "const want = this._memberWanted ? null : this._config.focus" in src
+    """Who the card opens on: ?member= first, then the card's focus option, ?person=, then Open on."""
+    r = _run("""
+      return [
+        openWanted('person.alex', '?member=jo', 'leo'),
+        openWanted('person.alex', '?person=jo', 'leo'),
+        openWanted(null, '?person=jo', 'leo'),
+        openWanted(null, '', 'leo'),
+        openWanted(null, '', 'everyone'),
+        openWanted('alex', '?member=../x', null),
+      ];
+    """)
+    assert r == [
+        {"member": "jo", "person": None},
+        {"member": None, "person": "person.alex"},
+        {"member": None, "person": "person.jo"},
+        {"member": None, "person": "person.leo"},
+        {"member": None, "person": None},
+        {"member": None, "person": "person.alex"},
+    ]
