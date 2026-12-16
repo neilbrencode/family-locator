@@ -51,6 +51,13 @@ Family Locator checks these rules inside Home Assistant for every request, so hi
 standing in the way. The `family_locator.watch` and `family_locator.test_crash_alert` actions are admin-only when
 a person runs them (automations and scripts can still use them).
 
+The `family_locator.check_in` action can be run by anyone, but only for themselves: a login can check in only the
+person it's linked to, an admin can't check in someone else, and an automation with no login behind it can't check
+anyone in. A check-in goes only to logins that turned on **Get check-ins**, only to their own phones, and only if
+they're allowed to see that person, checked again each time one is sent. The place typed in a check-in is kept with
+the location history and also passes through the `family_locator_check_in` event and the push notification (see
+[docs/check-ins.md](docs/check-ins.md#where-a-check-ins-place-goes)).
+
 Logins that already existed when you updated to 0.3.0 keep everything they could do before. A family member's
 login added after that (one whose person has a phone) starts with "see everyone, only their own trips, no live"
 until an admin changes it. A login without a phone, such as a wall display or kitchen tablet, is treated as a family

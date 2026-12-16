@@ -229,6 +229,7 @@ able to change anything. To limit one, use **Phones → Permissions for wall dis
 - **Edit a place:** tap **Edit** next to it to rename it, move it or change its size. Home's spot and size are set in Home Assistant (Settings → System → General).
 - **A place's own address:** in the place's form, fill in **Address to show**. While someone is there, the map shows that address instead of the one looked up from the map, which can be off by a house or two.
 - **Alerts:** tap **New alert**. Choose who, what (arrives at, leaves, or hasn't left or arrived by a time), the place, the days, and which phones get notified. Alerts are saved as normal Home Assistant automations, so you can pause, edit or delete them from the map.
+- **Check-ins:** tap **Check in** to tell the family where you are ("Sam checked in at Grandma's"). People who turn on **Get check-ins** in Settings get a notification that opens the map on that person. See **[docs/check-ins.md](docs/check-ins.md)**, including a Check in button for your dashboard.
 
 ## Crash check
 
