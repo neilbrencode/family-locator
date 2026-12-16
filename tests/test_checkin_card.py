@@ -106,6 +106,21 @@ def test_member_finds_its_map_entry():
     assert r == ["person.ann", "person.bob", "device_tracker.family_locator_sam_2", None, None, True, False, False]
 
 
+def test_save_as_a_place_is_greyed_out_for_existing_places():
+    r = _run("""
+      const zones = ['Home', "Grandma's", 'Town'];
+      return [
+        saveAsPlaceBlock('Home', 'Home', zones, false),          // the place you're at
+        saveAsPlaceBlock(' home ', 'Home', zones, false),        // same name, any case or spacing
+        saveAsPlaceBlock("grandma's", 'Town', zones, false),     // another saved place's name
+        saveAsPlaceBlock('Football', 'Town', zones, false),      // a new place inside a big one: allowed
+        saveAsPlaceBlock('   ', null, zones, false),
+        saveAsPlaceBlock('Football', null, zones, true),         // old location
+      ];
+    """)
+    assert r == ["here", "here", "taken", "", "empty", "stale"]
+
+
 def test_timeline_with_only_check_ins():
     assert _run("return mergeTimeline([], [{ tst: 10, id: 1 }]).map((x) => x.kind);") == ["checkin"]
 

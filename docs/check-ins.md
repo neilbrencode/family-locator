@@ -10,7 +10,7 @@ A check-in tells the family where you are: "Sam checked in at Grandma's." Handy 
 
 If your location is more than 15 minutes old, the box starts empty and you type where you are. That way nobody is told you're somewhere you left hours ago.
 
-Admins also see **Save as a place**. It saves the spot as a Home Assistant zone with the name you typed. A saved place is shared with the whole family and sent to everyone's phones, like any other saved place.
+Admins also see **Save as a place**. It saves the spot as a Home Assistant zone with the name you typed. A saved place is shared with the whole family and sent to everyone's phones, like any other saved place. It's greyed out when the name is the place you're already at, or another saved place's name, so you don't get two of the same place. Type a new name to save a smaller place inside a big one.
 
 You can only check yourself in. An admin can't check in for someone else, so "Sam checked in" always means Sam did.
 

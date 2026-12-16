@@ -672,6 +672,17 @@
     if (m.person && states[m.person]) return persons.includes(m.person) ? m.person : null;
     return persons.find((p) => p !== trk && memberMatches(m, trk, p, states)) || (persons.includes(trk) ? trk : null);
   }
+  // Why "Save as a place" is greyed out, or '' when it can be ticked: an old location, no name yet, the
+  // name of the place you're already at, or the name of another saved place (no duplicate places).
+  function saveAsPlaceBlock(text, hereName, zoneNames, stale) {
+    if (stale) return 'stale';
+    const key = (x) => String(x || '').trim().toLocaleLowerCase();
+    const t = key(text);
+    if (!t) return 'empty';
+    if (hereName && t === key(hereName)) return 'here';
+    if ((zoneNames || []).some((n) => key(n) === t)) return 'taken';
+    return '';
+  }
   /* ---------- end of check-in helpers ---------- */
 
   /* ---------- address + business names (public OpenStreetMap lookup for now; swap for self-hosted later) ---------- */
@@ -2315,20 +2326,36 @@
         <label for="place">${tr('Where are you?')}</label>
         <input type="text" id="place" name="place" maxlength="80" autocomplete="off" placeholder="${esc(tr("Like Grandma's"))}">
         <div class="note"></div>
-        ${admin ? `<label class="chk"><input type="checkbox" name="save">${tr('Save as a place')}</label><div class="small">${tr("A saved place is shared with the whole family and sent to everyone's phones.")}</div>` : ''}
+        ${admin ? `<label class="chk"><input type="checkbox" name="save">${tr('Save as a place')}</label><div class="small save-why"></div>` : ''}
         <div class="msg" role="status"></div>
         <div class="btns"><button type="button" class="cancel">${tr('Cancel')}</button><button type="submit" class="go">${tr('Check in')}</button></div>
       </form></div>`;
       const q = (s) => sr.querySelector(s);
       const input = q('[name=place]'), note = q('.note'), msg = q('.msg'), go = q('.go'), save = q('[name=save]');
-      let snap = null, auto = '', edited = false, staleNow = false;
+      let snap = null, auto = '', edited = false, staleNow = false, hereName = '';
+      const why = q('.save-why');
+      const zoneNames = () => Object.keys(this._hass.states).filter((z) => z.startsWith('zone.')).map((z) => this._zoneName(z));
+      // Save as a place: greyed out with the reason underneath, so it's clear why it can't be ticked.
+      const updateSave = () => {
+        if (!save) return;
+        const block = saveAsPlaceBlock(input.value, hereName, zoneNames(), staleNow);
+        save.disabled = !!block;
+        if (block) save.checked = false;
+        const name = input.value.trim();
+        why.textContent = block === 'stale' ? tr('Your location is too old to save as a place.')
+          : block === 'empty' ? tr('Type a name to save this as a place.')
+            : block === 'here' ? tr("You're at {place}, which is already a saved place.", { place: hereName })
+              : block === 'taken' ? tr("There's already a place called {place}.", { place: name })
+                : tr("A saved place is shared with the whole family and sent to everyone's phones.");
+      };
       const close = () => { host.remove(); if (this._ciHost === host) this._ciHost = null; };
       const suggest = () => {
         const last = memberOf(cur).last || null;
         snap = last && last.lat != null && last.lon != null ? { tst: last.tst, lat: +last.lat, lon: +last.lon } : null;
         const z = snap ? this._zoneIdAt(snap.lat, snap.lon) : null;
         const geo = snap ? geoCached(snap.lat, snap.lon) : null;
-        const s = checkinSuggest(snap, z ? this._zoneName(z) : '', geo || null, Date.now());
+        hereName = z ? this._zoneName(z) : '';
+        const s = checkinSuggest(snap, hereName, geo || null, Date.now());
         edited = false;
         auto = s.text;
         input.value = s.text;
@@ -2337,17 +2364,18 @@
           : ahead ? tr("Your phone's clock looks wrong, so its location can't be used. Type where you are.")
             : s.stale ? tr('Your last location is from {ago}. Type where you are.', { ago: ago(snap.tst * 1000) }) : '';
         staleNow = s.stale;
-        if (save) { save.checked = false; save.disabled = s.stale; }
+        if (save) save.checked = false;
+        updateSave();
         if (!s.stale && !s.text && snap && geo === undefined) {
           const asked = snap;
           reverseGeo(asked.lat, asked.lon).then((g) => {
             if (snap !== asked || edited || !g) return; // moved on, or they've started typing: keep theirs
             const t = checkinSuggest(asked, '', g, Date.now()).text;
-            if (t) { auto = t; input.value = t; }
+            if (t) { auto = t; input.value = t; updateSave(); }
           });
         }
       };
-      input.addEventListener('input', () => { edited = true; });  // anything typed counts as typed, even the same words
+      input.addEventListener('input', () => { edited = true; updateSave(); });  // anything typed counts as typed, even the same words
       const who = q('[name=who]');
       if (who) who.addEventListener('change', () => { cur = who.value; msg.textContent = ''; suggest(); });
       q('.cancel').addEventListener('click', close);
@@ -2394,7 +2422,7 @@
             if (typed != null) { input.value = typed; edited = true; }
           }
           lock(false);
-          if (save) save.disabled = staleNow;  // still no saving a place from an old location
+          updateSave();  // still greyed out for an old location or an existing place's name
         }
       });
       document.body.appendChild(host);
