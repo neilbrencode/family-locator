@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 import time
@@ -14,7 +15,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 
-from custom_components.family_locator import checkin
+from custom_components.family_locator import access, checkin
 from custom_components.family_locator.const import DOMAIN
 from custom_components.family_locator.db import PointDB
 
@@ -574,6 +575,39 @@ async def test_failed_save_doesnt_undo_a_newer_change(hass, family, monkeypatch)
     with pytest.raises(OSError):
         await checkin.async_set_subscription(fl, family.dad, [svc], "/elsewhere")
     assert family.dad.id not in fl.data["checkin_subs"]
+
+
+async def test_two_failed_saves_at_once_leave_it_off(hass, family, monkeypatch):
+    """Both browsers' saves fail: nothing that wasn't saved stays switched on."""
+    fl = family.fl
+    a, _ = _phone(hass, family.dad, "Pixel Dad")
+    b, _ = _phone(hass, family.dad, "Tablet Dad")
+    started = asyncio.Event()
+
+    async def slow_fail():
+        started.set()
+        await asyncio.sleep(0.05)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fl, "async_save", slow_fail)
+    results = await asyncio.gather(
+        checkin.async_set_subscription(fl, family.dad, [a], "/x"),
+        checkin.async_set_subscription(fl, family.dad, [b], "/x"),
+        return_exceptions=True,
+    )
+    assert all(isinstance(r, OSError) for r in results)
+    assert family.dad.id not in fl.data["checkin_subs"]
+
+
+async def test_removed_person_takes_their_grants_with_them(hass, family):
+    """A login allowed to see Nana's tracker doesn't hear about a new Nana added later."""
+    fl = family.fl
+    fl.data["access"][family.dad.id] = {"see": [TRK.format("nana"), "person.kid"], "history": "own", "live": False}
+    await fl.async_remove_member("nana")
+    assert fl.data["access"][family.dad.id]["see"] == ["person.kid"]
+    nana = await fl.async_add_member("Nana")
+    assert nana["id"] == "nana"
+    assert not access.can_see(fl, family.dad, "nana")
 
 
 async def test_history_pages_follow_on_without_losing_any(hass, hass_ws_client, family):

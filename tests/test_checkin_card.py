@@ -98,9 +98,12 @@ def test_member_finds_its_map_entry():
         pidForMember(undefined, 'x', persons, states),
         memberMatches({ id: 'bob', person: null }, 'device_tracker.family_locator_bob_2', 'person.bob', states),
         memberMatches({ id: 'bob', person: null }, 'device_tracker.family_locator_bob_2', 'person.ann', states),
+        // Ann is linked to person.ann; person.bob listing her tracker too doesn't put her check-ins on Bob's page.
+        memberMatches({ id: 'ann', person: 'person.ann' }, 'device_tracker.family_locator_ann', 'person.bob',
+          Object.assign({}, states, { 'person.bob': { attributes: { device_trackers: ['device_tracker.family_locator_ann'] } } })),
       ];
     """)
-    assert r == ["person.ann", "person.bob", "device_tracker.family_locator_sam_2", None, None, True, False]
+    assert r == ["person.ann", "person.bob", "device_tracker.family_locator_sam_2", None, None, True, False, False]
 
 
 def test_timeline_with_only_check_ins():

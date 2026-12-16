@@ -47,6 +47,9 @@ Admins always see everything. For every other Home Assistant login, an admin can
 - **Follow live:** whether they can follow someone live, which switches that person's phone to high-accuracy
   tracking for 15 minutes.
 
+Removing someone from Family Locator also takes them out of every login's "who they can see" list, so a person
+added later with the same name doesn't start out visible to those logins.
+
 Family Locator checks these rules inside Home Assistant for every request, so hiding a button isn't the only thing
 standing in the way. The `family_locator.watch` and `family_locator.test_crash_alert` actions are admin-only when
 a person runs them (automations and scripts can still use them).

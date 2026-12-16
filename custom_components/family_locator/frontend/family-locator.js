@@ -657,16 +657,19 @@
   }
   // Does this map entry (a person, or a tracker shown on its own) show this Family Locator member?
   // m: the member from family_locator/members; trk: their tracker's entity id; states: Home Assistant states.
+  // A member linked to a person belongs to that person only, as on the server (checkin.owner_user_id),
+  // even if another person also lists their tracker.
   function memberMatches(m, trk, pid, states) {
     if (!m) return false;
-    if (pid === trk || (m.person && m.person === pid)) return true;
+    if (m.person && states[m.person]) return pid === m.person;
+    if (pid === trk) return true;
     const a = states[pid] && states[pid].attributes;
     return !!(a && (a.device_trackers || []).includes(trk));
   }
   // The visible map entry for a member: their linked person, else the person using their tracker, else the tracker.
   function pidForMember(m, trk, persons, states) {
     if (!m) return null;
-    if (m.person && persons.includes(m.person)) return m.person;
+    if (m.person && states[m.person]) return persons.includes(m.person) ? m.person : null;
     return persons.find((p) => p !== trk && memberMatches(m, trk, p, states)) || (persons.includes(trk) ? trk : null);
   }
   /* ---------- end of check-in helpers ---------- */

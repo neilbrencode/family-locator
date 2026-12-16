@@ -166,7 +166,14 @@ def _age(seconds: float) -> str:
 
 
 # ---------- phones ----------
-def owned_phones(fl: FamilyLocator, user_id: str | None) -> list[dict[str, str]]:
+def _phones_by_hook(fl: FamilyLocator) -> dict[str, str]:
+    # The same lookup as mobile_app.util.get_notify_service: the notify service's registered targets
+    # map each service name to the app's webhook id. Read directly so importing mobile_app isn't needed.
+    notify = (fl.hass.data.get("mobile_app") or {}).get("notify")
+    return {hook: svc for svc, hook in (getattr(notify, "registered_targets", None) or {}).items()}
+
+
+def owned_phones(fl: FamilyLocator, user_id: str | None, by_hook: dict[str, str] | None = None) -> list[dict[str, str]]:
     """This login's own Home Assistant apps that can get notifications, as Home Assistant itself maps them.
 
     Uses the notify service Home Assistant registered for each app (by its webhook), so two phones with
@@ -174,10 +181,8 @@ def owned_phones(fl: FamilyLocator, user_id: str | None) -> list[dict[str, str]]
     """
     if not user_id:
         return []
-    # The same lookup as mobile_app.util.get_notify_service: the notify service's registered targets
-    # map each service name to the app's webhook id. Read directly so importing mobile_app isn't needed.
-    notify = (fl.hass.data.get("mobile_app") or {}).get("notify")
-    by_hook = {hook: svc for svc, hook in (getattr(notify, "registered_targets", None) or {}).items()}
+    if by_hook is None:
+        by_hook = _phones_by_hook(fl)
     out: list[dict[str, str]] = []
     for entry in fl.companion_entries(user_id):
         svc = by_hook.get(entry.data.get("webhook_id"))
@@ -259,6 +264,7 @@ async def _async_deliver(fl: FamilyLocator, mid: str, row: dict[str, Any], sende
     if not m:
         return
     text = message(m["name"], row.get("place"))
+    by_hook = _phones_by_hook(fl)
     calls = []
     for uid, sub in list(fl.data.get("checkin_subs", {}).items()):
         if uid == sender:
@@ -266,7 +272,7 @@ async def _async_deliver(fl: FamilyLocator, mid: str, row: dict[str, Any], sende
         user = await async_active_user(hass, uid)
         if user is None or not access.can_see(fl, user, mid):
             continue
-        owned = {p["svc"] for p in owned_phones(fl, uid)}
+        owned = {p["svc"] for p in owned_phones(fl, uid, by_hook)}
         url = f"{sub.get('page') or '/'}?member={mid}"
         payload = {
             "title": "Family Locator",
@@ -288,6 +294,15 @@ async def async_set_subscription(
     fl: FamilyLocator, user: User, phones: list[str], page: str
 ) -> dict[str, Any] | None:
     """Turn "Get check-ins" on (with these phones) or off (no phones)."""
+    # One change per login at a time, so two browsers saving at once can't undo each other's rollback.
+    lock = fl.__dict__.setdefault("_checkin_sub_locks", {}).setdefault(user.id, asyncio.Lock())
+    async with lock:
+        return await _async_set_subscription(fl, user, phones, page)
+
+
+async def _async_set_subscription(
+    fl: FamilyLocator, user: User, phones: list[str], page: str
+) -> dict[str, Any] | None:
     from .hub import valid_card_page  # noqa: PLC0415
 
     subs = fl.data.setdefault("checkin_subs", {})

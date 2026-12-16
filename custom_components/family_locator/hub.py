@@ -33,7 +33,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
-from . import driving, movement
+from . import access, driving, movement
 from .access import async_grandfather
 from .const import (
     BACKFILL_SECONDS,
@@ -687,6 +687,12 @@ class FamilyLocator:
             await self.findmy.async_stop(mid)
         self._removing.add(mid)
         try:
+            # Logins allowed to see this person's tracker lose that grant with the tracker, so someone
+            # added later under the same id doesn't start out visible to them.
+            trk = access.tracker_id(self, mid)
+            for perms in self.data.get("access", {}).values():
+                if isinstance(perms.get("see"), list) and trk in perms["see"]:
+                    perms["see"] = [x for x in perms["see"] if x != trk]
             m = self.members.pop(mid)
             webhook.async_unregister(self.hass, m["webhook_id"])
             await self._delete_cloudhook(m["webhook_id"])

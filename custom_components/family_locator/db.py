@@ -117,8 +117,8 @@ class PointDB:
         lo, hi = base + "_", base + "_\uffff"
         with self._lock:
             rows = self._db().execute(
-                "SELECT DISTINCT member FROM points WHERE member=? OR (member>? AND member<?)"
-                " UNION SELECT DISTINCT member FROM checkins WHERE member=? OR (member>? AND member<?)",
+                "SELECT member FROM points WHERE member=? OR (member>? AND member<?)"
+                " UNION SELECT member FROM checkins WHERE member=? OR (member>? AND member<?)",
                 (base, lo, hi, base, lo, hi),
             ).fetchall()
         return {r[0] for r in rows}
