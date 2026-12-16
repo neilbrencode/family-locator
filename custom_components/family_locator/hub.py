@@ -126,6 +126,7 @@ class FamilyLocator:
         self._unreachable: dict[str, float] = {}  # phone didn't answer a check since this time
         self.drive: dict[str, dict[str, Any]] = {}  # drive home by road, per member
         self._driving_q: set[str] = set()
+        self._removing: set[str] = set()  # member ids whose removal is still running (not free for reuse yet)
         self._started = time.time()  # app readings restored at startup aren't real check-ins
         self.safety = None
         self.findmy: FindMyService | None = None
@@ -639,9 +640,12 @@ class FamilyLocator:
 
     # ---------- members & invites ----------
     async def async_add_member(self, name: str, kid: bool = False, person: str | None = None) -> dict[str, Any]:
+        # An id that still has history (someone removed with "keep history") or is still being removed
+        # isn't free: a new person with the same name would otherwise inherit that history.
+        stored = await self.hass.async_add_executor_job(self.db.member_ids)
         base = slugify(name) or "member"
         mid, n = base, 2
-        while mid in self.members:
+        while mid in self.members or mid in stored or mid in self._removing:
             mid, n = f"{base}_{n}", n + 1
         m = {
             "id": mid,
@@ -677,21 +681,25 @@ class FamilyLocator:
     async def async_remove_member(self, mid: str, delete_history: bool = True) -> None:
         if self.findmy and self.members.get(mid, {}).get("findmy"):
             await self.findmy.async_stop(mid)
-        m = self.members.pop(mid)
-        webhook.async_unregister(self.hass, m["webhook_id"])
-        await self._delete_cloudhook(m["webhook_id"])
-        for token, inv in list(self.data["invites"].items()):
-            if inv["member"] == mid:
-                await self._drop_invite(token)
-        if delete_history:
-            await self.hass.async_add_executor_job(self.db.delete_member, mid)
-        self.last.pop(mid, None)
-        await self._save()
-        self._listen_sources()
-        async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
-        reg = dr.async_get(self.hass)
-        if dev := reg.async_get_device(identifiers={(DOMAIN, mid)}):
-            reg.async_remove_device(dev.id)
+        self._removing.add(mid)
+        try:
+            m = self.members.pop(mid)
+            webhook.async_unregister(self.hass, m["webhook_id"])
+            await self._delete_cloudhook(m["webhook_id"])
+            for token, inv in list(self.data["invites"].items()):
+                if inv["member"] == mid:
+                    await self._drop_invite(token)
+            if delete_history:
+                await self.hass.async_add_executor_job(self.db.delete_member, mid)
+            self.last.pop(mid, None)
+            await self._save()
+            self._listen_sources()
+            async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
+            reg = dr.async_get(self.hass)
+            if dev := reg.async_get_device(identifiers={(DOMAIN, mid)}):
+                reg.async_remove_device(dev.id)
+        finally:
+            self._removing.discard(mid)
 
     async def async_create_invite(self, mid: str, hours: int = INVITE_HOURS, findmy_backup: bool = False) -> dict[str, Any]:
         """New one-time setup link. Re-inviting also rotates the phone's secret."""

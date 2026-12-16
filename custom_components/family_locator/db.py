@@ -95,6 +95,12 @@ class PointDB:
             ).fetchall()
         return [dict(zip(FIELDS, r)) for r in rows]
 
+    def member_ids(self) -> set[str]:
+        """Every member id that still has stored history."""
+        with self._lock:
+            rows = self._db().execute("SELECT DISTINCT member FROM points").fetchall()
+        return {r[0] for r in rows}
+
     def delete_member(self, member: str) -> None:
         with self._lock:
             self._db().execute("DELETE FROM points WHERE member=?", (member,))
