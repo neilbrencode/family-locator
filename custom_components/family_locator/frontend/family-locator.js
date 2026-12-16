@@ -1115,7 +1115,7 @@
     }
     disconnectedCallback() {
       if (this._onUrl) { window.removeEventListener('location-changed', this._onUrl); window.removeEventListener('popstate', this._onUrl); }
-      if (this._ciHost) { this._ciHost.remove(); this._ciHost = null; }
+      if (this._ciClose) this._ciClose();
       this._playStop(true);
       clearTimeout(this._frameTimer);
       this._frameTimer = null; clearInterval(this._tick); }
@@ -2299,7 +2299,7 @@
     _openCheckin(mid) {
       const ci = this._ci;
       if (!ci || !ci.members.length) return;
-      if (this._ciHost) this._ciHost.remove();
+      if (this._ciClose) this._ciClose();
       const mine = ci.members, memberOf = (id) => (this._fl || []).find((m) => m.id === id) || {};
       let cur = mid && mine.includes(mid) ? mid : mine[0];
       const host = this._ciHost = document.createElement('div');
@@ -2307,8 +2307,8 @@
       const sr = host.attachShadow({ mode: 'open' });
       const admin = this._isAdmin(); // not for an admin login marked as a kid, like the rest of the card
       sr.innerHTML = `<style>
-        .bg{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-        .box{max-width:420px;width:100%;box-sizing:border-box;padding:20px;border-radius:18px;background:#0f1b2b;border:1px solid rgba(79,209,255,.35);box-shadow:0 10px 40px rgba(0,0,0,.6);color:#e8f4ff;font-size:15px;line-height:1.5}
+        .bg{position:fixed;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100%);box-sizing:border-box;z-index:2147483000;display:grid;place-items:start center;padding:max(12px,4vh) 16px 12px;background:rgba(0,0,0,.6);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+        .box{max-width:420px;width:100%;max-height:100%;overflow:auto;box-sizing:border-box;padding:20px;border-radius:18px;background:#0f1b2b;border:1px solid rgba(79,209,255,.35);box-shadow:0 10px 40px rgba(0,0,0,.6);color:#e8f4ff;font-size:15px;line-height:1.5}
         h2{margin:0 0 12px;font-size:20px}
         label{display:block;margin:10px 0 4px;font-weight:600}
         input[type=text],select{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid rgba(79,209,255,.35);background:#07101d;color:#e8f4ff;font:16px system-ui,sans-serif}
@@ -2348,7 +2348,22 @@
               : block === 'taken' ? tr("There's already a place called {place}.", { place: name })
                 : tr("A saved place is shared with the whole family and sent to everyone's phones.");
       };
-      const close = () => { host.remove(); if (this._ciHost === host) this._ciHost = null; };
+      // Fit the box to the part of the screen that's visible: on a phone the keyboard covers the bottom
+      // half, and the page underneath doesn't move. Near the top, so Check in sits just under the text box.
+      const vv = window.visualViewport;
+      const fit = () => {
+        if (!vv) return;
+        const bgEl = sr.querySelector('.bg');
+        bgEl.style.setProperty('--vv-top', vv.offsetTop + 'px');
+        bgEl.style.setProperty('--vv-h', vv.height + 'px');
+      };
+      if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+      const close = () => {
+        if (vv) { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); }
+        host.remove();
+        if (this._ciHost === host) { this._ciHost = null; this._ciClose = null; }
+      };
+      this._ciClose = close;
       const suggest = () => {
         const last = memberOf(cur).last || null;
         snap = last && last.lat != null && last.lon != null ? { tst: last.tst, lat: +last.lat, lon: +last.lon } : null;
@@ -2426,8 +2441,11 @@
         }
       });
       document.body.appendChild(host);
+      fit();
       suggest();
       input.focus();
+      // When the keyboard opens, keep the Check in button in view.
+      input.addEventListener('focus', () => setTimeout(() => go.scrollIntoView({ block: 'nearest' }), 300));
     }
 
     _ensureDrive(pid) {
