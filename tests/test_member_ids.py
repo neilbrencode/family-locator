@@ -38,6 +38,17 @@ async def test_kept_history_keeps_its_id(hass: HomeAssistant) -> None:
     assert await hass.async_add_executor_job(fl.db.track, new["id"], 0, 2**31) == []
 
 
+async def test_numbered_ids_with_kept_history_stay_taken(hass: HomeAssistant) -> None:
+    fl = await _setup(hass)
+    for expected in ("sam", "sam_2"):
+        m = await fl.async_add_member("Sam")
+        assert m["id"] == expected
+        await _point(hass, fl, m["id"], int(time.time()))
+        await fl.async_remove_member(m["id"], delete_history=False)
+    assert (await fl.async_add_member("Sam"))["id"] == "sam_3"
+    assert (await fl.async_add_member("Samantha"))["id"] == "samantha"  # a longer name isn't caught by the range
+
+
 async def test_deleted_history_frees_the_id(hass: HomeAssistant) -> None:
     fl = await _setup(hass)
     sam = await fl.async_add_member("Sam")

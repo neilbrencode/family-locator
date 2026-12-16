@@ -1107,6 +1107,7 @@
       this._frameTimer = null; clearInterval(this._tick); }
 
     _init() {
+      this._startSearch = location.search;
       this._root = this.attachShadow({ mode: 'open' });
       this._lang = I18N.lang;
       const mobile = this._stacked();
@@ -1464,9 +1465,9 @@
       this._prefsDone = true;
       this._holidayIntro();
       if (PREF.map !== 'auto' && ['map', 'sat', '3d'].includes(PREF.map) && PREF.map !== this._mode) this._setMode(PREF.map);
-      const w = openWanted(this._config.focus, location.search, PREF.open);
-      this._memberWanted = w.member;
-      if (w.person) this._focusWanted = w.person;
+      // The address the card opened with: by now a ?member= in it may already have been used and tidied away.
+      const w = openWanted(this._config.focus, this._startSearch != null ? this._startSearch : location.search, PREF.open);
+      if (w.person) this._focusWanted = w.person;  // ?member= itself is handled by _ciFromUrl
       if (this._raw) this.hass = this._raw;
       this._sig = '';
       this._update();
@@ -2163,6 +2164,7 @@
       const u = new URL(location.href);
       if (u.searchParams.has('member')) { u.searchParams.delete('member'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
       const pid = this._pidForMember(mid, persons);
+      this._form = null;  // a form left open would keep the panel from showing the person
       if (!pid) { this._flash = tr("That person isn't on this map."); this._panel = 'people'; this._person = null; return; }
       this._panel = 'people';
       this._person = null;
@@ -2325,7 +2327,10 @@
         edited = false;
         auto = s.text;
         input.value = s.text;
-        note.textContent = !snap ? tr("There's no location for you yet.") : s.stale ? tr('Your last location is from {ago}. Type where you are.', { ago: ago(snap.tst * 1000) }) : '';
+        const ahead = snap && snap.tst * 1000 > Date.now() + CHECKIN_FUTURE_MS;
+        note.textContent = !snap ? tr("There's no location for you yet.")
+          : ahead ? tr("Your phone's clock looks wrong, so its location can't be used. Type where you are.")
+            : s.stale ? tr('Your last location is from {ago}. Type where you are.', { ago: ago(snap.tst * 1000) }) : '';
         staleNow = s.stale;
         if (save) { save.checked = false; save.disabled = s.stale; }
         if (!s.stale && !s.text && snap && geo === undefined) {

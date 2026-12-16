@@ -114,7 +114,7 @@ class PointDB:
         """Member ids that still have stored history (points or check-ins) and are `base` or start with
         `base_`: the only ids a new member called that could be given. Uses the indexes, so it stays quick
         however much history there is."""
-        lo, hi = base + "_", base + "_￿"
+        lo, hi = base + "_", base + "_\uffff"
         with self._lock:
             rows = self._db().execute(
                 "SELECT DISTINCT member FROM points WHERE member=? OR (member>? AND member<?)"

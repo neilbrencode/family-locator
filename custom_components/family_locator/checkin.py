@@ -37,7 +37,7 @@ MOVED_M = 100          # moved further than this since the Check in box opened: 
 PLACE_MAX = 80
 PAGE = 500             # check-ins per page of family_locator/checkins
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 class Refused(ServiceValidationError):
@@ -219,6 +219,8 @@ async def async_check_in(
             raise Refused("moved", "Your location changed. Check the place and try again.")
     fresh = is_fresh(pos.get("tst"), now)
     if not fresh and (text is None or place_auto):
+        if (pos.get("tst") or 0) > now + FUTURE_SLACK_S:
+            raise Refused("stale", "Your phone's clock looks wrong, so its location can't be used. Type where you are.")
         raise Refused(
             "stale",
             f"Your last location is {_age(now - (pos.get('tst') or 0))} old. "

@@ -56,14 +56,22 @@ def _phone(hass: HomeAssistant, user, name: str, registered: bool = True):
     slug = name.lower().replace(" ", "_")
     svc = f"mobile_app_{slug}"
     hook = f"hook_{slug}_{user.id[:6]}"
+    if not registered:
+        # Home Assistant didn't give this app the service name (another app has it): no service of its own.
+        MockConfigEntry(
+            domain="mobile_app", title=name,
+            data={"user_id": user.id, "webhook_id": hook, "device_name": name,
+                  "app_data": {"push_token": "t", "push_url": "https://example.com/push"}},
+        ).add_to_hass(hass)
+        hass.data.setdefault("mobile_app", {}).setdefault("notify", SimpleNamespace(registered_targets={}))
+        return svc, None
     MockConfigEntry(
         domain="mobile_app", title=name,
         data={"user_id": user.id, "webhook_id": hook, "device_name": name,
               "app_data": {"push_token": "t", "push_url": "https://example.com/push"}},
     ).add_to_hass(hass)
     notify = hass.data.setdefault("mobile_app", {}).setdefault("notify", SimpleNamespace(registered_targets={}))
-    if registered:
-        notify.registered_targets[svc] = hook
+    notify.registered_targets[svc] = hook
     return svc, async_mock_service(hass, "notify", svc)
 
 
@@ -272,7 +280,7 @@ async def test_fifteen_minutes_is_the_limit(hass, family):
 
 async def test_location_from_the_future_is_not_trusted(hass, family):
     _at(family.fl, "kid", age=-180)  # phone clock three minutes ahead
-    with pytest.raises(checkin.Refused) as err:
+    with pytest.raises(checkin.Refused, match="clock looks wrong") as err:
         await checkin.async_check_in(family.fl, family.kid)
     assert err.value.code == "stale"
 
@@ -324,7 +332,7 @@ async def test_admin_gets_the_coordinates_for_save_as_a_place(hass, family):
 @pytest.mark.parametrize(("typed", "shown"), [
     ("<b>Mom's</b>", "<b>Mom's</b>"),            # kept as text; the card escapes it
     ("Mom's\nhouse\t ", "Mom's house"),
-    ("Mo\x00m 's", "Mo m 's"),
+    ("Mo\x00m\u2028's", "Mo m 's"),
     ("Café 🏡", "Café 🏡"),
 ])
 async def test_typed_place_is_one_clean_line(hass, family, typed, shown):
@@ -444,7 +452,7 @@ async def test_phone_home_assistant_gave_to_someone_else_is_never_used(hass, fam
     fl = family.fl
     svc, calls = _phone(hass, family.kid, "Pixel")
     _phone(hass, family.dad, "Pixel", registered=False)
-    hass.data["mobile_app"]["notify"].registered_targets[svc] = f"hook_pixel_{family.kid.id[:6]}"
+    assert checkin.owned_phones(fl, family.kid.id) == [{"svc": svc, "name": "Pixel"}]
     assert checkin.owned_phones(fl, family.dad.id) == []
     with pytest.raises(checkin.Refused) as err:
         await _subscribe(fl, family.dad, svc)
@@ -452,17 +460,19 @@ async def test_phone_home_assistant_gave_to_someone_else_is_never_used(hass, fam
     fl.data["checkin_subs"][family.dad.id] = {"phones": [svc], "page": "/x"}  # saved before it changed hands
     await checkin.async_check_in(fl, family.mom)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert calls == []
+    assert calls == []  # Kid's phone: Kid didn't subscribe, and Dad's saved choice isn't his phone
 
 
-async def test_phone_gone_when_sending_is_skipped(hass, family):
+async def test_phone_gone_when_sending_is_skipped(hass, family, caplog):
     fl = family.fl
-    svc, calls = _phone(hass, family.dad, "Pixel Dad")
+    svc, _calls = _phone(hass, family.dad, "Pixel Dad")
     await _subscribe(fl, family.dad, svc)
     hass.services.async_remove("notify", svc)
-    await checkin.async_check_in(fl, family.kid)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert calls == []
+    assert checkin.owned_phones(fl, family.dad.id) == []
+    with caplog.at_level(logging.WARNING):
+        await checkin.async_check_in(fl, family.kid)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert "Couldn't send check-in" not in caplog.text  # skipped, not tried and failed
 
 
 async def test_one_phone_failing_doesnt_stop_the_others(hass, family, caplog):
